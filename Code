@@ -1,0 +1,48 @@
+if (!require("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+BiocManager::install(version = "3.22") #Bioconductor Installation
+# "TCGAbiolinks","DESeq2","maftools","clusterProfiler" has been installed
+# "survival","survminer","ggplot2","dplyr","pheatmap" has been installed
+library(TCGAbiolinks)
+library(DESeq2)
+library(maftools)
+library(clusterProfiler)
+library(survival)
+library(survminer)
+library(ggplot2)
+library(dplyr)
+library(pheatmap)
+query_TCGA <- GDCquery(
+  project = "TCGA-LUAD",        # LUAD = Lung Adenocarcinoma:contentReference[oaicite:0]{index=0}
+  data.category = "Transcriptome Profiling",
+  data.type = "Gene Expression Quantification",
+  workflow.type = "STAR - Counts"
+)
+
+GDCdownload(query = query_TCGA, method = "api", files.per.chunk = 1)
+tcga_data <- GDCprepare(query_TCGA)
+count_matrix <- assay(tcga_data)
+write.csv(count_matrix, "LUAD_counts.csv")
+table(tcga_data@colData$definition)
+barcodes <- colnames(tcga_data)
+sample_type <- substr(barcodes, 14, 15)    # Extract "01", "02", "11", etc.
+group <- ifelse(sample_type %in% c("01","02"), "Tumor", "Normal")
+group <- factor(group, levels=c("Normal","Tumor"))
+table(group)
+dge <- DGEList(counts=count_matrix, group=group) 
+keep <- filterByExpr(dge, group=group) 
+dge <- dge[keep, , keep.lib.sizes=FALSE] 
+dge <- calcNormFactors(dge)
+design <- model.matrix(~group) 
+dge <- estimateDisp(dge, design) 
+v <- voom(dge, design, plot=FALSE) # transform to log-CPM with voom 
+fit <- lmFit(v, design) 
+fit <- eBayes(fit)
+res <- topTable(fit, coef=2, number=Inf, sort.by="none")
+res_sig <- res[abs(res$logFC) >= log2(32), ]
+res_sig <- res_sig[order(abs(res_sig$logFC), decreasing=TRUE), ]
+res_sig$gene_symbol <- rowData(tcga_data)$gene_name[
+  match(rownames(res_sig), rowData(tcga_data)$gene_id)
+]
+res_sig <- res_sig[, c("gene_symbol", setdiff(colnames(res_sig), "gene_symbol"))]
+write.csv(res_sig, file = "lusc_diff_sig.csv")
